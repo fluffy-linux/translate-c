@@ -1,16 +1,22 @@
 .{
     .name = .translate_c,
 
-    .version = "0.0.0",
+    // Remember to increment the dev version after changing `minimum_zig_version`
+    // or after implementing changes you want to use in a different project.
+    //
+    // A maintainer should run `git push origin master:latest` after
+    // merging changes that updated the version to master.
+    .version = "0.1.0-dev.1",
 
     .fingerprint = 0x1c84f6455a54f043, // Changing this has security and trust implications.
 
+    // Remember to update `version`.
     .minimum_zig_version = "0.18.0-dev.567+7f0281900",
 
     .dependencies = .{
         .aro = .{
-            .url = "git+https://codeberg.org/ziglang/arocc#95a5d889fd8e03f58722687ead85f6a09278c182",
-            .hash = "aro-0.0.0-JSD1QtdkOQAWPwBQDx-LugmB9nY29cc5so3BPZvsinDe",
+            .url = "git+https://github.com/Vexu/arocc#latest",
+            .hash = "aro-0.1.0-dev.1-JSD1Qr1cOQDRZQHoFk_um7oukfOc_h6fNq84iUDXnhLe",
         },
     },
 

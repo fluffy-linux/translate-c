@@ -1,4 +1,9 @@
+const std = @import("std");
+
 pub const Translator = @import("build/Translator.zig");
+
+const translate_c_version = std.SemanticVersion.parse(@import("build.zig.zon").version) catch unreachable;
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -12,6 +17,9 @@ pub fn build(b: *std.Build) void {
 
     const options = b.addOptions();
     options.addOption(bool, "debug_allocations", debug_allocations);
+
+    const version_str = b.fmt("{f}", .{translate_c_version});
+    options.addOption([]const u8, "version_str", version_str);
 
     const aro = b.dependency("aro", .{
         .target = target,
@@ -140,5 +148,3 @@ pub fn build(b: *std.Build) void {
     if (!skip_translate) test_step.dependOn(test_translate_step);
     if (!skip_run_translated) test_step.dependOn(test_run_translated_step);
 }
-
-const std = @import("std");
