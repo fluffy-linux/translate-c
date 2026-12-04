@@ -81,8 +81,8 @@ pub const Options = struct {
     extra_args: []const []const u8 = &.{},
 };
 
-pub fn init(translate_c_dep: *Build.Dependency, options: Options) Translator {
-    return initInner(translate_c_dep.builder, .{
+pub fn init(b: *Build, translate_c_dep: *Build.Dependency, options: Options) Translator {
+    return initInner(b, .{
         .exe = translate_c_dep.artifact("translate-c"),
         .aro_resource_dir = translate_c_dep.namedLazyPath("aro_resource_dir"),
         .c_builtins = translate_c_dep.module("c_builtins"),
