@@ -9,8 +9,8 @@
 
     .dependencies = .{
         .aro = .{
-            .url = "git+https://codeberg.org/ziglang/arocc#fdc1952d75806512b1230095b37129f21903876c",
-            .hash = "aro-0.2.0-dev-zsf.3-JSD1QqUaOgBWxRm3QCfVPv0vuSN5mIDDDzx_ykLGQyp9",
+            .url = "git+https://codeberg.org/ziglang/arocc#d5b615daea17bc3b5cd4e1e6dc4702aabbf5aa10",
+            .hash = "aro-0.2.0-dev-zsf.4-JSD1QsgdOgAYvUz-i2TCcRdpSrjnIaSx6q5vyDN-RQMj",
         },
     },
 

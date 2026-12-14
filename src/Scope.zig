@@ -288,7 +288,6 @@ pub const Root = struct {
                 },
                 .opaque_literal => blk_opaque: {
                     const container_decl = try ast.Node.Tag.@"opaque".create(arena, .{
-                        .layout = .none,
                         .fields = &.{},
                         .decls = &.{},
                     });
