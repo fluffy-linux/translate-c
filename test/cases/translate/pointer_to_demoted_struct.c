@@ -1,5 +1,5 @@
 struct Foo {
-    unsigned int: 1;
+    _Atomic int a;
 };
 struct Bar {
     struct Foo *foo;

@@ -643,7 +643,8 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
     const toplevel = scope.id == .root;
     const bs: *Scope.Block = if (!toplevel) try scope.findBlockScope(t) else undefined;
 
-    const container_kind: ZigTag = if (base.type == .@"union") .@"union" else .@"struct";
+    const is_union = base.type == .@"union";
+    const container_kind: ZigTag = if (is_union) .@"union" else .@"struct";
     const container_kind_name = @tagName(container_kind);
 
     var bare_name = record_ty.name.lookup(t.comp);
@@ -682,15 +683,65 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
 
         const head_field_alignment = t.headFieldAlignment(record_ty);
         var unnamed_field_count: u32 = 0;
-        for (record_ty.fields, 0..) |field, field_index| {
-            const field_loc = field.name_tok;
+        var bitfield_count: u32 = 0;
+        var bitfield_backing: ZigNode = undefined;
+        var bitfield_fields_top: usize = undefined;
+        var bitfield_unused: usize = undefined;
+        // TODO https://github.com/ziglang/zig/issues/4164
+        var bitfield_padding_count: u32 = 0;
+        var it = record_ty.iterateFields(t.comp, is_union);
+        while (it.next()) |item| {
+            const field = switch (item) {
+                .field => |f| f,
+                .bitfield_start => |size| {
+                    bitfield_fields_top = fields.items.len;
+                    bitfield_unused = @intCast(size);
+                    bitfield_backing = try t.createIntType(false, @intCast(size));
+                    bitfield_padding_count = 0;
+                    continue;
+                },
+                .bitfield_padding => |size| {
+                    fields.appendAssumeCapacity(.{
+                        .name = try std.fmt.allocPrint(t.arena, "__padding_{d}", .{bitfield_padding_count}),
+                        .type = try t.createIntType(false, @intCast(size)),
+                        .alignment = null,
+                        .default_value = .zero_literal,
+                    });
+                    bitfield_padding_count += 1;
+                    continue;
+                },
+                .bitfield_end => {
+                    if (bitfield_unused != 0) {
+                        try fields.append(t.gpa, .{
+                            .name = "_",
+                            .type = try t.createIntType(false, bitfield_unused),
+                            .alignment = null,
+                            .default_value = .zero_literal,
+                        });
+                    }
+                    const field_name = try std.fmt.allocPrint(t.arena, "bitfield_{d}", .{bitfield_count});
+                    bitfield_count += 1;
 
-            // Demote record to opaque if it contains a bitfield
-            if (field.bit_width != .null) {
-                try t.opaque_demotes.put(t.gpa, base.qt, {});
-                try t.warn(scope, field_loc, "{s} demoted to opaque type - has bitfield", .{container_kind_name});
-                break :init .opaque_literal;
-            }
+                    const bitfield_node = try ZigTag.bitfield.create(t.arena, .{
+                        .backing = bitfield_backing,
+                        .fields = try t.arena.dupe(ast.Payload.Container.Field, fields.items[bitfield_fields_top..]),
+                    });
+                    fields.items.len = bitfield_fields_top;
+
+                    fields.appendAssumeCapacity(.{
+                        .name = field_name,
+                        .type = bitfield_node,
+                        .alignment = null,
+                        .default_value = if (t.default_init and !is_union)
+                            .empty_dot_init
+                        else
+                            null,
+                    });
+                    continue;
+                },
+            };
+            const field_loc = field.name_tok;
+            const field_index = it.field_i - 1;
 
             var field_name = field.name.lookup(t.comp);
             if (field.name_tok == 0) {
@@ -700,6 +751,27 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
                     .parent = base.qt,
                     .field = field.qt,
                 }, field_name);
+            }
+
+            if (field.bit_width.unpack()) |width| {
+                // TODO handle _BitInt bitfields
+                if (field.qt.is(t.comp, .bit_int)) {
+                    try t.opaque_demotes.put(t.gpa, base.qt, {});
+                    try t.warn(scope, field_loc, "{s} demoted to opaque type - has _BitInt bitfield", .{container_kind_name});
+                    break :init .opaque_literal;
+                }
+
+                try fields.append(t.gpa, .{
+                    .name = field_name,
+                    .type = try t.createIntType(field.qt.signedness(t.comp) == .signed, width),
+                    .alignment = null,
+                    .default_value = if (t.default_init and !is_union)
+                        .zero_literal
+                    else
+                        null,
+                });
+                bitfield_unused -= width;
+                continue;
             }
 
             const field_type = field_type: {
@@ -751,7 +823,7 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
             // C99 introduced designated initializers for structs. Omitted fields are implicitly
             // initialized to zero. Some C APIs are designed with this in mind. Defaulting to zero
             // values for translated struct fields permits Zig code to comfortably use such an API.
-            const default_value = if (t.default_init and container_kind == .@"struct")
+            const default_value = if (t.default_init and !is_union)
                 try t.createZeroValueNode(field.qt, field_type, .coercedTo(t, field.qt))
             else
                 null;
@@ -787,7 +859,6 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
         container_payload.* = .{
             .base = .{ .tag = container_kind },
             .data = .{
-                .layout = .@"extern",
                 .fields = try t.arena.dupe(ast.Payload.Container.Field, fields.items),
                 .decls = try t.arena.dupe(ZigNode, functions.items),
             },
@@ -1400,11 +1471,7 @@ fn alignmentForField(t: *Translator, record_decl: aro.Type.Record, head_field_al
     const parent_ptr_alignment_bits = record_decl.layout.?.pointer_alignment_bits;
     const parent_ptr_alignment = parent_ptr_alignment_bits / bits_per_byte;
 
-    // bitfields aren't supported yet. Until support is added, records with bitfields
-    // should be demoted to opaque, and this function shouldn't be called for them.
-    if (field.bit_width != .null) {
-        @panic("TODO: add bitfield support for records");
-    }
+    assert(field.bit_width == .null);
 
     const field_offset_bits: u64 = field.layout.offset_bits;
 
@@ -1608,10 +1675,7 @@ fn transTypeIntWidthOf(t: *Translator, qt: QualType, is_signed: bool) TypeError!
             .int128, .uint128 => if (is_signed) .i128 else .u128,
             .int24, .uint24 => if (is_signed) .i24 else .u24,
         },
-        .bit_int => |bit_int_ty| ZigTag.type.create(t.arena, try std.fmt.allocPrint(t.arena, "{s}{d}", .{
-            if (is_signed) "i" else "u",
-            bit_int_ty.bits,
-        })),
+        .bit_int => |bit_int_ty| try t.createIntType(is_signed, bit_int_ty.bits),
         .@"enum" => |enum_ty| {
             const tag_ty = enum_ty.tag orelse
                 break :loop if (is_signed) .int else .uint;
@@ -4259,6 +4323,21 @@ fn createIntNode(t: *Translator, int: aro.Value) !ZigNode {
     const res = try ZigTag.integer_literal.create(t.arena, str);
     if (is_negative) return ZigTag.negate.create(t.arena, res);
     return res;
+}
+
+fn createIntType(t: *Translator, is_signed: bool, bits: usize) !ZigNode {
+    return switch (bits) {
+        8 => if (is_signed) .i8 else .u8,
+        16 => if (is_signed) .i16 else .u16,
+        24 => if (is_signed) .i24 else .u24,
+        32 => if (is_signed) .i32 else .u32,
+        48 => if (is_signed) .i48 else .u48,
+        64 => if (is_signed) .i64 else .u64,
+        128 => if (is_signed) .i128 else .u128,
+        else => ZigTag.type.create(t.arena, try std.fmt.allocPrint(t.arena, "{s}{d}", .{
+            if (is_signed) "i" else "u", bits,
+        })),
+    };
 }
 
 fn createNumberNode(t: *Translator, num: anytype) !ZigNode {
