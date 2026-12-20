@@ -25,6 +25,9 @@ void foo(struct Foo *s) {
     s->aaa = 1;
     s->bbb = 1;
 }
+void bar(void) {
+    struct Foo a = {};
+}
 
 // translate
 // 
@@ -87,4 +90,10 @@ void foo(struct Foo *s) {
 //     }
 //     s.*.__unnamed_0.__unnamed_0.aaa = 1;
 //     s.*.__unnamed_0.__unnamed_0.__bitfield_0.bbb = @truncate(1);
+// }
+//
+// :29:20: warning: TODO bitfield init
+// pub export fn bar() void {
+//     const a = if (true) @compileError("unable to resolve var init expr");
+//     _ = &a;
 // }
