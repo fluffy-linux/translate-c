@@ -30,7 +30,7 @@ void foo(struct Foo *s) {
 // 
 // const struct_unnamed_2 = extern struct {
 //     aaa: c_int,
-//     bitfield_0: bitpack struct(u32) {
+//     __bitfield_0: bitpack struct(u32) {
 //         __padding_0: u2 = 0,
 //         __padding_1: u2 = 0,
 //         bbb: i2,
@@ -39,23 +39,38 @@ void foo(struct Foo *s) {
 // };
 // const struct_unnamed_1 = extern struct {
 //     aa: c_int,
-//     bitfield_0: bitpack struct(u32) {
+//     __bitfield_0: bitpack struct(u32) {
 //         __padding_0: u2 = 0,
 //         __padding_1: u2 = 0,
 //         bb: i2,
 //         _: u30 = 0,
 //     },
-//     unnamed_0: struct_unnamed_2,
+//     __unnamed_0: struct_unnamed_2,
 // };
 // pub const struct_Foo = extern struct {
 //     a: c_int,
-//     bitfield_0: bitpack struct(u32) {
+//     __bitfield_0: bitpack struct(u32) {
 //         __padding_0: u2 = 0,
 //         __padding_1: u2 = 0,
 //         b: i2,
 //         _: u30 = 0,
 //     },
-//     unnamed_0: struct_unnamed_1,
+//     __unnamed_0: struct_unnamed_1,
+//     pub inline fn b(_self: anytype) @TypeOf(&_self.__bitfield_0.b) {
+//         return &_self.__bitfield_0.b;
+//     }
+//     pub inline fn aa(_self: anytype) @TypeOf(&_self.__unnamed_0.aa) {
+//         return &_self.__unnamed_0.aa;
+//     }
+//     pub inline fn bb(_self: anytype) @TypeOf(&_self.__unnamed_0.__bitfield_0.bb) {
+//         return &_self.__unnamed_0.__bitfield_0.bb;
+//     }
+//     pub inline fn aaa(_self: anytype) @TypeOf(&_self.__unnamed_0.__unnamed_0.aaa) {
+//         return &_self.__unnamed_0.__unnamed_0.aaa;
+//     }
+//     pub inline fn bbb(_self: anytype) @TypeOf(&_self.__unnamed_0.__unnamed_0.__bitfield_0.bbb) {
+//         return &_self.__unnamed_0.__unnamed_0.__bitfield_0.bbb;
+//     }
 //     pub const foo = __root.foo;
 // };
 // pub export fn foo(arg_s: [*c]struct_Foo) void {
@@ -64,12 +79,12 @@ void foo(struct Foo *s) {
 //     var a: c_int = 6;
 //     _ = &a;
 //     s.*.a = 1;
-//     s.*.bitfield_0.b = @truncate(a);
-//     s.*.unnamed_0.aa = 1;
+//     s.*.__bitfield_0.b = @truncate(a);
+//     s.*.__unnamed_0.aa = 1;
 //     {
-//         const ref = &s.*.unnamed_0.bitfield_0.bb;
+//         const ref = &s.*.__unnamed_0.__bitfield_0.bb;
 //         ref.* = @truncate(ref.* + a);
 //     }
-//     s.*.unnamed_0.unnamed_0.aaa = 1;
-//     s.*.unnamed_0.unnamed_0.bitfield_0.bbb = @truncate(1);
+//     s.*.__unnamed_0.__unnamed_0.aaa = 1;
+//     s.*.__unnamed_0.__unnamed_0.__bitfield_0.bbb = @truncate(1);
 // }

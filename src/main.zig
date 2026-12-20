@@ -92,6 +92,8 @@ pub const usage =
     \\                                1: size [0]/[1]/[]
     \\                                2: size [0]/[]
     \\                                3: [] only
+    \\  -faccessors                 (default) Generate accessors for bitfields and fields of anonymous records
+    \\  -fno-accessors              Do not generate accessors
     \\
     \\
 ;
@@ -112,6 +114,7 @@ fn translate(
     var keep_macro_literals = true;
     var default_init = false;
     var strict_flex_arrays: Translator.StrictFlexArraysLevel = .@"2";
+    var accessors = true;
     var target_query: std.Target.Query = .{};
     var link_libc = false;
     var link_libcpp = false;
@@ -164,6 +167,10 @@ fn translate(
                 return d.fatal("-fstrict-flex-arrays= requires a value of '0', '1', '2', or '3'", .{});
             }
             strict_flex_arrays = @fromBackingInt(@intCast(rest[0] - '0'));
+        } else if (mem.eql(u8, arg, "-faccessors ")) {
+            accessors = true;
+        } else if (mem.eql(u8, arg, "-fno-accessors")) {
+            accessors = false;
         } else if (mem.cutPrefix(u8, arg, "--target=")) |rest| {
             target_query = std.zig.parseTargetQueryOrReportFatalError(arena, .{
                 .arch_os_abi = rest,
@@ -499,6 +506,7 @@ fn translate(
         .keep_macro_literals = keep_macro_literals,
         .default_init = default_init,
         .strict_flex_arrays = strict_flex_arrays,
+        .accessors = accessors,
     });
     defer gpa.free(rendered_zig);
 
