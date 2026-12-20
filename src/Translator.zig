@@ -4170,14 +4170,14 @@ fn transUnionInit(
     const init_expr = union_init.initializer orelse
         return .undefined_literal;
 
+    const union_base = union_init.union_qt.base(t.comp);
+    const field = union_base.type.@"union".fields[union_init.field_index];
+    if (field.bit_width != .null) return t.fail(error.UnsupportedTranslation, union_init.l_brace_tok, "TODO bitfield init", .{});
+
     if (init_expr.get(t.tree) == .default_init_expr) {
         return try t.transExpr(scope, init_expr, used);
     }
 
-    const union_type = try t.transType(scope, union_init.union_qt, union_init.l_brace_tok);
-
-    const union_base = union_init.union_qt.base(t.comp);
-    const field = union_base.type.@"union".fields[union_init.field_index];
     const field_name = if (field.name_tok == 0) t.anonymous_record_field_names.get(.{
         .parent = union_base.qt,
         .field = field.qt,
@@ -4186,7 +4186,7 @@ fn transUnionInit(
     const field_init = try t.arena.create(ast.Payload.ContainerInit.Initializer);
     field_init.* = .{ .name = field_name, .value = try t.transInitializerExpr(scope, init_expr, field.qt) };
     const container_init = try ZigTag.container_init.create(t.arena, .{
-        .lhs = union_type,
+        .lhs = try t.transType(scope, union_init.union_qt, union_init.l_brace_tok),
         .inits = field_init[0..1],
     });
     return container_init;
@@ -4208,6 +4208,7 @@ fn transStructInit(
         struct_init.items,
         struct_base.type.@"struct".fields,
     ) |*init, field_expr, field| {
+        if (field.bit_width != .null) return t.fail(error.UnsupportedTranslation, struct_init.l_brace_tok, "TODO bitfield init", .{});
         const field_name = if (field.name_tok == 0) t.anonymous_record_field_names.get(.{
             .parent = struct_base.qt,
             .field = field.qt,
