@@ -16,6 +16,15 @@ struct Foo {
         };
     };
 };
+void foo(struct Foo *s) {
+    int a = 6;
+    s->a = 1;
+    s->b = a;
+    s->aa = 1;
+    s->bb += a;
+    s->aaa = 1;
+    s->bbb = 1;
+}
 
 // translate
 // 
@@ -47,4 +56,20 @@ struct Foo {
 //         _: u30 = 0,
 //     },
 //     unnamed_0: struct_unnamed_1,
+//     pub const foo = __root.foo;
 // };
+// pub export fn foo(arg_s: [*c]struct_Foo) void {
+//     var s = arg_s;
+//     _ = &s;
+//     var a: c_int = 6;
+//     _ = &a;
+//     s.*.a = 1;
+//     s.*.bitfield_0.b = @truncate(a);
+//     s.*.unnamed_0.aa = 1;
+//     {
+//         const ref = &s.*.unnamed_0.bitfield_0.bb;
+//         ref.* = @truncate(ref.* + a);
+//     }
+//     s.*.unnamed_0.unnamed_0.aaa = 1;
+//     s.*.unnamed_0.unnamed_0.bitfield_0.bbb = @truncate(1);
+// }
