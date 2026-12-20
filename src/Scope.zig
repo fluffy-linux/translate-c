@@ -284,6 +284,11 @@ pub const Root = struct {
                     for (payload.data.fields) |field| {
                         try member_names.put(gpa, field.name, {});
                     }
+                    for (payload.data.decls) |decl| {
+                        const chain = (decl.castTag(.accessor) orelse continue).data;
+                        const field_name = chain[chain.len - 1];
+                        try member_names.put(gpa, field_name, {});
+                    }
                     break :blk_record &payload.data.decls;
                 },
                 .opaque_literal => blk_opaque: {

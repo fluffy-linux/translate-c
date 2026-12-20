@@ -124,6 +124,8 @@ keep_macro_literals: bool,
 default_init: bool,
 /// Control when to treat a trailing array as a flexible array member.
 strict_flex_arrays: StrictFlexArraysLevel,
+/// Should accessors be generated for bitfields and fields of anonymous records.
+accessors: bool,
 
 gpa: mem.Allocator,
 arena: mem.Allocator,
@@ -325,6 +327,7 @@ pub const Options = struct {
     keep_macro_literals: bool,
     default_init: bool,
     strict_flex_arrays: StrictFlexArraysLevel,
+    accessors: bool,
 };
 
 pub fn translate(options: Options) mem.Allocator.Error![]u8 {
@@ -346,6 +349,7 @@ pub fn translate(options: Options) mem.Allocator.Error![]u8 {
         .keep_macro_literals = options.keep_macro_literals,
         .default_init = options.default_init,
         .strict_flex_arrays = options.strict_flex_arrays,
+        .accessors = options.accessors,
     };
     translator.global_scope.* = Scope.Root.init(&translator);
     defer {
@@ -733,7 +737,7 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
                     bitfield_unused = @intCast(size);
                     bitfield_backing = try t.createIntType(false, @intCast(size));
                     bitfield_padding_count = 0;
-                    bitfield_name = try std.fmt.allocPrint(t.arena, "bitfield_{d}", .{bitfield_count});
+                    bitfield_name = try std.fmt.allocPrint(t.arena, "__bitfield_{d}", .{bitfield_count});
                     bitfield_count += 1;
                     continue;
                 },
@@ -780,7 +784,7 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
 
             var field_name = field.name.lookup(t.comp);
             if (field.name_tok == 0) {
-                field_name = try std.fmt.allocPrint(t.arena, "unnamed_{d}", .{unnamed_field_count});
+                field_name = try std.fmt.allocPrint(t.arena, "__unnamed_{d}", .{unnamed_field_count});
                 unnamed_field_count += 1;
                 try t.anonymous_record_field_names.put(t.gpa, .{
                     .parent = base.qt,
@@ -894,6 +898,14 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
             });
         }
 
+        const need_accessors = !is_unnamed and (bitfield_count != 0 or unnamed_field_count != 0);
+        if (need_accessors and t.accessors) {
+            it = record_ty.iterateFields(t.comp, is_union);
+            var chain: std.ArrayList([]const u8) = .empty;
+            defer chain.deinit(t.gpa);
+            try t.generateAccessors(&functions, &chain, base.qt, &it, .bitfields);
+        }
+
         const container_payload = try t.arena.create(ast.Payload.Container);
         container_payload.* = .{
             .base = .{ .tag = container_kind },
@@ -928,6 +940,68 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
     } else {
         try scope.appendNode(node);
         try bs.discardVariable(name);
+    }
+}
+
+fn generateAccessors(
+    t: *Translator,
+    decls: *std.ArrayList(ZigNode),
+    chain: *std.ArrayList([]const u8),
+    base_qt: QualType,
+    it: *Type.Record.Iterator,
+    kind: enum { bitfields, all },
+) !void {
+    var need_bitfield_name = false;
+    while (it.next()) |item| {
+        const field = switch (item) {
+            .field => |f| f,
+            .bitfield_start => {
+                need_bitfield_name = true;
+                continue;
+            },
+            .bitfield_padding => continue,
+            .bitfield_end => {
+                _ = chain.pop();
+                continue;
+            },
+        };
+
+        var field_name = field.name.lookup(t.comp);
+        if (field.name_tok == 0) {
+            field_name = t.anonymous_record_field_names.get(.{
+                .parent = base_qt,
+                .field = field.qt,
+            }).?;
+
+            try chain.append(t.gpa, field_name);
+            defer _ = chain.pop();
+
+            const base = field.qt.base(t.comp);
+            const field_record_ty = switch (base.type) {
+                .@"struct", .@"union" => |record| record,
+                else => continue,
+            };
+            var field_it = field_record_ty.iterateFields(t.comp, base.type == .@"union");
+            try t.generateAccessors(decls, chain, base.qt, &field_it, .all);
+        } else if (field.bit_width != .null) {
+            if (need_bitfield_name) {
+                const bitfield_name = t.bitfield_names.get(.{
+                    .parent = base_qt,
+                    .field_name = field_name,
+                }).?;
+                try chain.append(t.gpa, bitfield_name);
+                need_bitfield_name = false;
+            }
+            try chain.append(t.gpa, field_name);
+            defer _ = chain.pop();
+
+            try decls.append(t.gpa, try ZigTag.accessor.create(t.arena, try t.arena.dupe([]const u8, chain.items)));
+        } else if (kind == .all) {
+            try chain.append(t.gpa, field_name);
+            defer _ = chain.pop();
+
+            try decls.append(t.gpa, try ZigTag.accessor.create(t.arena, try t.arena.dupe([]const u8, chain.items)));
+        }
     }
 }
 
