@@ -48,6 +48,33 @@ const AnonymousRecordFieldNames = struct {
     };
 };
 
+const BitfieldNames = struct {
+    pub const Key = struct {
+        parent: QualType,
+        field_name: []const u8,
+    };
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: Key) u64 {
+            var hasher = std.hash.Wyhash.init(0);
+            std.hash.autoHash(&hasher, key.parent.unqualified());
+            hasher.update(key.field_name);
+            return hasher.final();
+        }
+
+        pub fn eql(ctx: Context, a: Key, b: Key) bool {
+            const auto_eql = std.hash_map.getAutoEqlFn(Key, Context);
+            return auto_eql(ctx, .{
+                .parent = a.parent.unqualified(),
+                .field_name = a.field_name,
+            }, .{
+                .parent = b.parent.unqualified(),
+                .field_name = b.field_name,
+            });
+        }
+    };
+};
+
 pub const QualTypeHashContext = struct {
     pub fn hash(ctx: QualTypeHashContext, key: QualType) u64 {
         const auto_hash = std.hash_map.getAutoHashFn(QualType, QualTypeHashContext);
@@ -119,6 +146,13 @@ anonymous_record_field_names: std.HashMapUnmanaged(
     AnonymousRecordFieldNames.Key,
     []const u8,
     AnonymousRecordFieldNames.Context,
+    std.hash_map.default_max_load_percentage,
+) = .empty,
+/// Table of bitfield to containing bitpacked struct field names.
+bitfield_names: std.HashMapUnmanaged(
+    BitfieldNames.Key,
+    []const u8,
+    BitfieldNames.Context,
     std.hash_map.default_max_load_percentage,
 ) = .empty,
 
@@ -323,6 +357,7 @@ pub fn translate(options: Options) mem.Allocator.Error![]u8 {
         translator.opaque_demotes.deinit(gpa);
         translator.unnamed_typedefs.deinit(gpa);
         translator.anonymous_record_field_names.deinit(gpa);
+        translator.bitfield_names.deinit(gpa);
         translator.typedefs.deinit(gpa);
         translator.global_scope.deinit();
         translator.wip_var_inits.deinit(gpa);
@@ -667,7 +702,6 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
     if (!toplevel) name = try bs.makeMangledName(name);
     try t.container_types.putNoClobber(t.gpa, base.qt.unqualified(), name);
 
-    const is_pub = toplevel and !is_unnamed and !mem.eql(u8, name, "panic");
     const init_node: ZigNode = init: {
         if (record_ty.layout == null) {
             try t.opaque_demotes.put(t.gpa, base.qt, {});
@@ -689,6 +723,7 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
         var bitfield_unused: usize = undefined;
         // TODO https://github.com/ziglang/zig/issues/4164
         var bitfield_padding_count: u32 = 0;
+        var bitfield_name: []const u8 = undefined;
         var it = record_ty.iterateFields(t.comp, is_union);
         while (it.next()) |item| {
             const field = switch (item) {
@@ -698,6 +733,8 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
                     bitfield_unused = @intCast(size);
                     bitfield_backing = try t.createIntType(false, @intCast(size));
                     bitfield_padding_count = 0;
+                    bitfield_name = try std.fmt.allocPrint(t.arena, "bitfield_{d}", .{bitfield_count});
+                    bitfield_count += 1;
                     continue;
                 },
                 .bitfield_padding => |size| {
@@ -719,8 +756,6 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
                             .default_value = .zero_literal,
                         });
                     }
-                    const field_name = try std.fmt.allocPrint(t.arena, "bitfield_{d}", .{bitfield_count});
-                    bitfield_count += 1;
 
                     const bitfield_node = try ZigTag.bitfield.create(t.arena, .{
                         .backing = bitfield_backing,
@@ -729,7 +764,7 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
                     fields.items.len = bitfield_fields_top;
 
                     fields.appendAssumeCapacity(.{
-                        .name = field_name,
+                        .name = bitfield_name,
                         .type = bitfield_node,
                         .alignment = null,
                         .default_value = if (t.default_init and !is_union)
@@ -771,6 +806,10 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
                         null,
                 });
                 bitfield_unused -= width;
+                try t.bitfield_names.put(t.gpa, .{
+                    .parent = base.qt,
+                    .field_name = field_name,
+                }, bitfield_name);
                 continue;
             }
 
@@ -866,6 +905,7 @@ fn transRecordDecl(t: *Translator, scope: *Scope, record_qt: QualType) Error!voi
         break :init ZigNode.initPayload(&container_payload.base);
     };
 
+    const is_pub = toplevel and !is_unnamed and !mem.eql(u8, name, "panic");
     const payload = try t.arena.create(ast.Payload.SimpleVarDecl);
     payload.* = .{
         .base = .{ .tag = if (is_pub) .pub_var_simple else .var_simple },
@@ -1695,9 +1735,6 @@ fn typeIsOpaque(t: *Translator, qt: QualType) bool {
         .void => true,
         .@"struct", .@"union" => |record_ty| {
             if (record_ty.layout == null) return true;
-            for (record_ty.fields) |field| {
-                if (field.bit_width != .null) return true;
-            }
             return false;
         },
         else => false,
@@ -3005,8 +3042,9 @@ fn transAssignExpr(t: *Translator, scope: *Scope, bin: Node.Binary, used: Result
     if (used == .unused) {
         const lhs = try t.transExpr(scope, bin.lhs, .usedAs(t, bin.qt));
         const rhs = try t.transExpr(scope, bin.rhs, .coercedTo(t, bin.qt));
+        const new_val = if (t.tree.isBitfield(bin.lhs)) try ZigTag.truncate.create(t.arena, rhs) else rhs;
 
-        return t.createBinOpNode(.assign, lhs, rhs);
+        return t.createBinOpNode(.assign, lhs, new_val);
     }
 
     var block_scope = try Scope.Block.init(t, scope, true);
@@ -3023,8 +3061,9 @@ fn transAssignExpr(t: *Translator, scope: *Scope, bin: Node.Binary, used: Result
 
     const lhs = try t.transExpr(&block_scope.base, bin.lhs, .coercedTo(t, bin.qt));
     const tmp_ident = try ZigTag.identifier.create(t.arena, tmp);
+    const new_val = if (t.tree.isBitfield(bin.lhs)) try ZigTag.truncate.create(t.arena, tmp_ident) else tmp_ident;
 
-    const assign = try t.createBinOpNode(.assign, lhs, tmp_ident);
+    const assign = try t.createBinOpNode(.assign, lhs, new_val);
     try block_scope.statements.append(t.gpa, assign);
 
     const break_node = try ZigTag.break_val.create(t.arena, .{
@@ -3043,10 +3082,11 @@ fn transCompoundAssign(
     used: ResultUsed,
 ) !ZigNode {
     if (try t.transVectorIndexAssign(scope, assign, used, .compound)) |node| return node;
+    const dest_bitfield = t.tree.isBitfield(assign.lhs);
 
     // If the result is unused we can try using the equivalent Zig operator
     // without a block
-    if (used == .unused) {
+    if (used == .unused and !dest_bitfield) {
         if (try t.transCompoundAssignSimple(scope, null, assign)) |some| {
             return some;
         }
@@ -3075,7 +3115,8 @@ fn transCompoundAssign(
 
         // Otherwise do the operation and assignment separately.
         const rhs_node = try t.transExpr(&block_scope.base, assign.rhs, .coercedTo(t, assign.qt));
-        const assign_node = try t.createBinOpNode(.assign, ref_node, rhs_node);
+        const new_val = if (dest_bitfield) try ZigTag.truncate.create(t.arena, rhs_node) else rhs_node;
+        const assign_node = try t.createBinOpNode(.assign, ref_node, new_val);
         try block_scope.statements.append(t.gpa, assign_node);
     }
 
@@ -3093,6 +3134,7 @@ fn transCompoundAssign(
 fn transCompoundAssignSimple(t: *Translator, scope: *Scope, lhs_dummy_opt: ?ZigNode, assign: Node.Binary) TransError!?ZigNode {
     const assign_rhs = assign.rhs.get(t.tree);
     if (assign_rhs == .cast) return null;
+    if (t.tree.isBitfield(assign.lhs)) return null;
 
     const is_signed = t.signedness(assign.qt) == .signed;
     switch (assign_rhs) {
@@ -3372,12 +3414,22 @@ fn transMemberAccess(
         .field = field.qt,
     }).? else field.name.lookup(t.comp);
     const base_node = opt_base orelse try t.transExpr(scope, member_access.base, .used_non_bool);
-    const lhs = switch (kind) {
+    var base = switch (kind) {
         .normal => base_node,
         .ptr => try ZigTag.deref.create(t.arena, base_node),
     };
+    if (field.bit_width != .null) {
+        const bitfield_name = t.bitfield_names.get(.{
+            .parent = base_info.base(t.comp).qt,
+            .field_name = field_name,
+        }).?;
+        base = try ZigTag.field_access.create(t.arena, .{
+            .lhs = base,
+            .field_name = bitfield_name,
+        });
+    }
     const field_access = try ZigTag.field_access.create(t.arena, .{
-        .lhs = lhs,
+        .lhs = base,
         .field_name = field_name,
     });
 
@@ -3389,7 +3441,7 @@ fn transMemberAccess(
                     .accessor => return ZigTag.call.create(t.arena, .{ .lhs = field_access, .args = &.{} }),
                     .backing => {
                         const backing_name = try std.fmt.allocPrint(t.arena, "_{s}", .{field_name});
-                        return ZigTag.field_access.create(t.arena, .{ .lhs = lhs, .field_name = backing_name });
+                        return ZigTag.field_access.create(t.arena, .{ .lhs = base, .field_name = backing_name });
                     },
                 }
             }
