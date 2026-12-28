@@ -4075,6 +4075,7 @@ fn transTypeInfo(
 
         break :operand try t.transType(scope, typeinfo.operand_qt, typeinfo.op_tok);
     };
+    if (used == .unused) return t.finishExpr(typeinfo.qt, used, operand);
 
     const payload = try t.arena.create(ast.Payload.UnOp);
     payload.* = .{
