@@ -219,7 +219,7 @@ fn translate(
         }
     }
 
-    const zig_lib_path = opt_zig_lib_path orelse fatal("missing --zig-lib=[path] argument", .{});
+    const zig_lib_path = opt_zig_lib_path orelse try readZigEnv(d);
 
     try aro_args.append(arena, "-nostdlibinc");
 
@@ -541,6 +541,46 @@ fn translate(
     }
 
     return process.cleanExit(io);
+}
+
+fn readZigEnv(d: *aro.Driver) ![]const u8 {
+    const arena = d.comp.arena;
+    const gpa = d.comp.gpa;
+    const io = d.comp.io;
+
+    var child = std.process.spawn(io, .{
+        .argv = &.{ "zig", "env" },
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    }) catch |err| return fatal("failed to read --zig-lib=[path] argument fom 'zig env': failed to spawn 'zig env': {t}", .{err});
+    defer child.kill(io);
+
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(gpa);
+
+    var env_stdout = child.stdout.?.reader(io, &.{});
+    env_stdout.interface.appendRemaining(gpa, &buf, .limited(4096 * 10)) catch |err|
+        return fatal("failed to read --zig-lib=[path] argument fom zig env: {t}", .{err});
+    try buf.append(gpa, 0);
+
+    const term = try child.wait(io);
+    if (!term.eql(.success)) return d.fatal("failed to read --zig-lib=[path] argument fom zig env: 'zig env' did not terminate successfully", .{});
+
+    const Env = struct {
+        lib_dir: []const u8,
+    };
+    var diagnostics: std.zon.parse.Diagnostics = undefined;
+    const env = std.zon.parse.fromSlice(Env, .{
+        .gpa = gpa,
+        .arena = arena,
+        .source = buf.items[0 .. buf.items.len - 1 :0],
+        .diagnostics = &diagnostics,
+        .ignore_unknown_fields = true,
+    }) catch |err|
+        return fatal("failed to read --zig-lib=[path] argument fom zig env: {t}", .{err});
+
+    return env.lib_dir;
 }
 
 fn installLibs(d: *aro.Driver, dest_path: ?[]const u8) !void {
