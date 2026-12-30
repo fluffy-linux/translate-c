@@ -71,12 +71,16 @@ pub fn main(init: process.Init) !void {
 }
 
 pub const usage =
-    \\Usage {s}: [options] file [CC options]
+    \\Usage {s}: [options] -- file [CC options]
     \\
     \\Options:
     \\  --help                      Print this message
     \\  --version                   Print translate-c version
     \\  --libc=<file>               Provide a file which specifies libc paths
+    \\  --zig-lib=[path]            Provide path to Zig installation lib directory
+    \\  --target=[name]             Matches Zig's -target option
+    \\  -O=[mode]                   Matches Zig's -O option
+    \\  -mcpu=[cpu]                 Matches Zig's -mcpu option
     \\  -fmodule-libs               Import libraries as modules
     \\  -fno-module-libs            (default) Install libraries next to output file
     \\  -fpub-static                (default) Translate static functions as pub

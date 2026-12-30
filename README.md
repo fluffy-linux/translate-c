@@ -8,6 +8,8 @@ track other versions of Zig.**
 
 ## Usage
 
+### Build system
+
 Add `translate-c` to your `build.zig.zon` with this command:
 
 ```
@@ -41,7 +43,7 @@ const translated_to_zig: LazyPath = t.output_file;
 
 For a more complete usage, take a look at the `examples/` directory.
 
-## Options
+#### Options
 
 ```zig
 /// If this name is given, the output file and the `Build.Step.Run` will be named after it.
@@ -76,3 +78,87 @@ accessors: ?bool = null,
 /// Extra arguments passed to Aro
 extra_args: []const []const u8 = &.{},
 ```
+
+### CLI
+
+To build `translate-c` run `zig build`:
+
+```console
+$ zig build
+$ zig-out/bin/translate-c --help
+Usage zig-out/bin/translate-c: [options] -- file [CC options]
+
+...
+$ cat mylib.h
+#define FOO 1
+
+struct S {
+    int a;
+};
+int bar(struct S);
+$ translate-c -fdefault-init -- mylib.h -o mylib.zig
+$ cat mylib.zig
+const __root = @This();
+pub const __builtin = @import("c_builtins.zig");
+pub const __helpers = @import("helpers.zig");
+
+pub const struct_S = extern struct {
+    a: c_int = 0,
+    pub const bar = __root.bar;
+};
+pub extern fn bar(struct_S) c_int;
+
+...
+pub const FOO = @as(c_int, 1);
+pub const S = struct_S;
+```
+
+`zig-out` will also contain the C frontend's builtin headers in `include` and
+translation helpers in `lib` which must be installed alongside `bin`.
+
+## Using --target and CC options
+
+**Important!** When translating C code with `translate-c`, you must use the same target triple that
+you will use when compiling the translated code. In addition, you must ensure that the CC options used,
+if any, match the cflags used by code on the target system. Using the incorrect target or CC options
+could result in `translate-c` or Zig parse failures, or subtle ABI incompatibilities when linking with C code.
+
+Using different target:
+
+```console
+$ cat varytarget.h
+long FOO = __LONG_MAX__;
+$ translate-c --target=thumb-freestanding-gnu -fno-keep-macro-literals -- varytarget.h | grep FOO
+pub export var FOO: c_long = 2147483647;
+$ translate-c --target=x86_64-linux-gnu -fno-keep-macro-literals -- varytarget.h | grep FOO
+pub export var FOO: c_long = 9223372036854775807;
+```
+
+Using different CC options:
+
+```console
+$ cat varycflags.h
+enum FOO { BAR };
+int do_something(enum FOO foo);
+$ translate-c -- varycflags.h | grep -B1 do_something
+pub const enum_FOO = c_uint;
+pub extern fn do_something(foo: enum_FOO) c_int;
+$ translate-c -- varycflags.h -fshort-enums | grep -B1 do_something
+pub const enum_FOO = u8;
+pub extern fn do_something(foo: enum_FOO) c_int;
+```
+
+## Translation failures
+
+Some C constructs like token-pasting macros cannot be translated to Zig and others like goto have not been implemented yet.
+Translate-c employs demotion to allow translation to continue in the face of non-translatable entities.
+
+Demotion comes in three varieties - `opaque`, `extern`, and `@compileError`. C structs and unions
+that cannot be translated correctly will be translated as `opaque{}`. Functions that contain
+opaque types or code constructs that cannot be translated will be demoted to extern declarations.
+Thus, non-translatable types can still be used as pointers, and non-translatable functions can be
+called so long as the linker is aware of the compiled function.
+
+`@compileError` is used when top-level definitions (global variables, function prototypes, macros)
+cannot be translated or demoted. Since Zig uses lazy analysis for top-level declarations,
+untranslatable entities will not cause a compile error in your code unless you actually use them.
