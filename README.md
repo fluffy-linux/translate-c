@@ -46,10 +46,18 @@ For a more complete usage, take a look at the `examples/` directory.
 ```zig
 /// If this name is given, the output file and the `Build.Step.Run` will be named after it.
 name: ?[]const u8 = null,
+/// The C source file being translated. This is typically either a header file (".h") from the
+/// library in question, or a "stub" source file (perhaps from `Build.Step.WriteFiles`) which
+/// contains only preprocessor directives (e.g. `#define` and `#include`).
+link_libc: bool = true,
+libc_file: ?std.Build.LazyPath = null,
 /// Makes the translated module link to the provided system libraries, and
 /// includes any corresponding library headers during translation.
 link_system_libs: []const LinkSystemLib = &.{},
+warnings: enum { ignore, show, @"error" } = .ignore,
 
+/// Should libraries be imported as modules or installed.
+module_libs: bool = true,
 /// Should static functions be translated as pub.
 pub_static: ?bool = null,
 /// Should function bodies be translated.
@@ -58,22 +66,13 @@ func_bodies: ?bool = null,
 keep_macro_literals: ?bool = null,
 /// Should struct fields be default initalized.
 default_init: ?bool = null,
-/// Control when to treat a trailing array as a flexible array member.
-/// Mirrors the -fstrict-flex-arrays=<n> compiler flag.
-strict_flex_arrays: StrictFlexArraysLevel,
+/// Control when to treat a trailing array as a flexible array member (default: 2).
+/// 0: any trailing array, 1: size [0]/[1]/[], 2: size [0]/[] (default), 3: [] only.
+strict_flex_arrays: ?enum { @"0", @"1", @"2", @"3" } = null,
 /// Override `char` signedness both in the C frontend and in translate-c.
 char_signedness: ?std.builtin.Signedness = .unsigned,
+/// Should accessors be generated for bitfields and fields of anonymous records.
+accessors: ?bool = null,
 /// Extra arguments passed to Aro
 extra_args: []const []const u8 = &.{},
-
-pub const StrictFlexArraysLevel = enum {
-    /// Any trailing array member is a flexible array.
-    @"0",
-    /// Trailing arrays of size 0, 1, or undefined are flexible.
-    @"1",
-    /// Trailing arrays of size 0 or undefined are flexible (default).
-    @"2",
-    /// Only trailing arrays of undefined size are flexible.
-    @"3",
-};
 ```

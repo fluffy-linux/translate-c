@@ -47,18 +47,21 @@ pub const LinkSystemLib = struct {
 };
 
 pub const Options = struct {
+    c_source_file: Build.LazyPath,
+    target: Build.ResolvedTarget,
+    optimize: ?std.builtin.OptimizeMode,
+
     /// If this name is given, the output file and the `Build.Step.Run` will be named after it.
     name: ?[]const u8 = null,
     /// The C source file being translated. This is typically either a header file (".h") from the
     /// library in question, or a "stub" source file (perhaps from `Build.Step.WriteFiles`) which
     /// contains only preprocessor directives (e.g. `#define` and `#include`).
-    c_source_file: Build.LazyPath,
-    target: Build.ResolvedTarget,
-    optimize: ?std.builtin.OptimizeMode,
     link_libc: bool = true,
+    libc_file: ?std.Build.LazyPath = null,
     /// Makes the translated module link to the provided system libraries, and
     /// includes any corresponding library headers during translation.
     link_system_libs: []const LinkSystemLib = &.{},
+    /// How should the C frontend treat warnings.
     warnings: enum { ignore, show, @"error" } = .ignore,
 
     /// Should libraries be imported as modules or installed.
@@ -76,7 +79,8 @@ pub const Options = struct {
     strict_flex_arrays: ?enum { @"0", @"1", @"2", @"3" } = null,
     /// Override `char` signedness both in the C frontend and in translate-c.
     char_signedness: ?std.builtin.Signedness = .unsigned,
-    libc_file: ?std.Build.LazyPath = null,
+    /// Should accessors be generated for bitfields and fields of anonymous records.
+    accessors: ?bool = null,
     /// Extra arguments passed to Aro
     extra_args: []const []const u8 = &.{},
 };
@@ -147,6 +151,7 @@ pub fn initInner(
     addFlag(run, "func-bodies", options.func_bodies);
     addFlag(run, "keep-macro-literals", options.keep_macro_literals);
     addFlag(run, "default-init", options.default_init);
+    addFlag(run, "accessors", options.accessors);
 
     if (options.strict_flex_arrays) |level| {
         run.addArg(b.fmt("-fstrict-flex-arrays={d}", .{@backingInt(level)}));

@@ -15,6 +15,7 @@ pub const Node = extern union {
     pub const opaque_literal: Node = .initSmall(.opaque_literal);
     pub const true_literal: Node = .initSmall(.true_literal);
     pub const false_literal: Node = .initSmall(.false_literal);
+    pub const empty_dot_init: Node = .initSmall(.empty_dot_init);
     pub const empty_block: Node = .initSmall(.empty_block);
     pub const return_void: Node = .initSmall(.return_void);
     pub const zero_literal: Node = .initSmall(.zero_literal);
@@ -85,6 +86,7 @@ pub const Node = extern union {
         opaque_literal,
         true_literal,
         false_literal,
+        empty_dot_init,
         empty_block,
         return_void,
         zero_literal,
@@ -130,6 +132,7 @@ pub const Node = extern union {
         @"struct",
         @"union",
         @"opaque",
+        bitfield,
         @"comptime",
         @"defer",
         array_init,
@@ -316,6 +319,9 @@ pub const Node = extern union {
         /// __root.<name>
         root_ref,
 
+        // pub inline fn g(_self: anytype) @TypeOf(&_self.<chain>) { return &_self.<chain>; }
+        accessor,
+
         pub const last_no_payload_tag = Tag.@"break";
         pub const no_payload_count = @backingInt(last_no_payload_tag) + 1;
 
@@ -327,6 +333,7 @@ pub const Node = extern union {
                 .opaque_literal,
                 .true_literal,
                 .false_literal,
+                .empty_dot_init,
                 .empty_block,
                 .return_void,
                 .zero_literal,
@@ -456,6 +463,7 @@ pub const Node = extern union {
                 .var_decl => Payload.VarDecl,
                 .func => Payload.Func,
                 .@"struct", .@"union", .@"opaque" => Payload.Container,
+                .bitfield => Payload.Bitfield,
                 .tuple => Payload.TupleInit,
                 .container_init => Payload.ContainerInit,
                 .container_init_dot => Payload.ContainerInitDot,
@@ -476,6 +484,7 @@ pub const Node = extern union {
                 .helper_call => Payload.HelperCall,
                 .helper_ref => Payload.HelperRef,
                 .root_ref => Payload.RootRef,
+                .accessor => Payload.Accessor,
             };
         }
 
@@ -711,7 +720,6 @@ pub const Payload = struct {
     pub const Container = struct {
         base: Payload,
         data: struct {
-            layout: enum { @"bitpack", @"extern", none },
             fields: []Field,
             decls: []Node,
         },
@@ -722,6 +730,14 @@ pub const Payload = struct {
             alignment: ?u32,
             default_value: ?Node,
         };
+    };
+
+    pub const Bitfield = struct {
+        base: Payload,
+        data: struct {
+            backing: Node,
+            fields: []Container.Field,
+        },
     };
 
     pub const TupleInit = struct {
@@ -892,6 +908,13 @@ pub const Payload = struct {
     pub const RootRef = struct {
         base: Payload,
         data: []const u8,
+    };
+
+    pub const Accessor = struct {
+        base: Payload,
+        data: []const []const u8,
+
+        pub const self_param = "_self";
     };
 };
 
@@ -1109,6 +1132,16 @@ fn renderNode(c: *Context, node: Node) Allocator.Error!NodeIndex {
             .main_token = try c.addToken(.identifier, "false"),
             .data = undefined,
         }),
+        .empty_dot_init => {
+            _ = try c.addToken(.period, ".");
+            const l_brace = try c.addToken(.l_brace, "{");
+            _ = try c.addToken(.r_brace, "}");
+            return c.addNode(.{
+                .tag = .struct_init_dot_two,
+                .main_token = l_brace,
+                .data = .{ .opt_node_and_opt_node = .{ .none, .none } },
+            });
+        },
         .zero_literal => return c.addNode(.{
             .tag = .number_literal,
             .main_token = try c.addToken(.number_literal, "0"),
@@ -2079,6 +2112,56 @@ fn renderNode(c: *Context, node: Node) Allocator.Error!NodeIndex {
             return renderBuiltinCall(c, "@field", &.{ payload.lhs, payload.rhs });
         },
         .@"struct", .@"union", .@"opaque" => return renderContainer(c, node),
+        .bitfield => {
+            const payload = node.castTag(.bitfield).?.data;
+
+            _ = try c.addToken(.keyword_bitpack, "bitpack");
+            const kind_tok = try c.addToken(.keyword_struct, "struct");
+
+            _ = try c.addToken(.l_paren, "(");
+            const backing = try renderNode(c, payload.backing);
+            _ = try c.addToken(.r_paren, ")");
+
+            _ = try c.addToken(.l_brace, "{");
+
+            const fields = try c.gpa.alloc(NodeIndex, payload.fields.len);
+            defer c.gpa.free(fields);
+
+            for (payload.fields, 0..) |field, i| {
+                const name_tok = try c.addTokenFmt(.identifier, "{f}", .{std.zig.fmtIdFlags(field.name, .{ .allow_primitive = true })});
+                _ = try c.addToken(.colon, ":");
+                const type_expr = try renderNode(c, field.type);
+
+                const value_expr_opt = if (field.default_value) |value| blk: {
+                    _ = try c.addToken(.equal, "=");
+                    break :blk try renderNode(c, value);
+                } else null;
+
+                fields[i] = try c.addNode(.{
+                    .tag = .container_field_init,
+                    .main_token = name_tok,
+                    .data = .{ .node_and_opt_node = .{
+                        type_expr,
+                        .fromOptional(value_expr_opt),
+                    } },
+                });
+                _ = try c.addToken(.comma, ",");
+            }
+            _ = try c.addToken(.r_brace, "}");
+
+            const span = try c.listToSpan(fields);
+            return c.addNode(.{
+                .tag = .container_decl_arg_trailing,
+                .main_token = kind_tok,
+                .data = .{ .node_and_extra = .{
+                    backing,
+                    try c.addExtra(NodeSubRange{
+                        .start = span.start,
+                        .end = span.end,
+                    }),
+                } },
+            });
+        },
         .enum_constant => {
             const payload = node.castTag(.enum_constant).?.data;
 
@@ -2272,14 +2355,96 @@ fn renderNode(c: *Context, node: Node) Allocator.Error!NodeIndex {
             });
             return renderFieldAccess(c, root_tok, payload);
         },
+        .accessor => {
+            const payload = node.castTag(.accessor).?.data;
+            const field_name = payload[payload.len - 1];
+
+            _ = try c.addToken(.keyword_pub, "pub");
+            _ = try c.addToken(.keyword_inline, "inline");
+            const fn_token = try c.addToken(.keyword_fn, "fn");
+            _ = try c.addIdentifier(field_name);
+            _ = try c.addToken(.l_paren, "(");
+            _ = try c.addIdentifier(Payload.Accessor.self_param);
+            _ = try c.addToken(.colon, ":");
+            _ = try c.addToken(.keyword_anytype, "anytype");
+            _ = try c.addToken(.r_paren, ")");
+
+            const return_type_expr: NodeIndex = blk: {
+                const builtin_tok = try c.addToken(.builtin, "@TypeOf");
+                _ = try c.addToken(.l_paren, "(");
+                const chain = try renderAccessorChain(c, payload);
+                _ = try c.addToken(.r_paren, ")");
+
+                break :blk try c.addNode(.{
+                    .tag = .builtin_call_two,
+                    .main_token = builtin_tok,
+                    .data = .{ .opt_node_and_opt_node = .{
+                        chain.toOptional(), .none,
+                    } },
+                });
+            };
+
+            const body: NodeIndex = blk: {
+                const l_brace = try c.addToken(.l_brace, "{");
+                const return_tok = try c.addToken(.keyword_return, "return");
+                const chain = try renderAccessorChain(c, payload);
+                _ = try c.addToken(.semicolon, ";");
+                _ = try c.addToken(.r_brace, "}");
+
+                const ret = try c.addNode(.{
+                    .tag = .@"return",
+                    .main_token = return_tok,
+                    .data = .{ .opt_node = chain.toOptional() },
+                });
+
+                break :blk try c.addNode(.{
+                    .tag = .block_two_semicolon,
+                    .main_token = l_brace,
+                    .data = .{ .opt_node_and_opt_node = .{
+                        ret.toOptional(), .none,
+                    } },
+                });
+            };
+
+            const fn_proto = try c.addNode(.{
+                .tag = .fn_proto_simple,
+                .main_token = fn_token,
+                .data = .{ .opt_node_and_opt_node = .{
+                    .none,
+                    return_type_expr.toOptional(),
+                } },
+            });
+            return c.addNode(.{
+                .tag = .fn_decl,
+                .main_token = fn_token,
+                .data = .{ .node_and_node = .{
+                    fn_proto, body,
+                } },
+            });
+        },
     }
+}
+
+fn renderAccessorChain(c: *Context, chain: []const []const u8) !NodeIndex {
+    const ampersand = try c.addToken(.ampersand, "&");
+    var base = try c.addNode(.{
+        .tag = .identifier,
+        .main_token = try c.addIdentifier(Payload.Accessor.self_param),
+        .data = undefined,
+    });
+    for (chain) |item| {
+        base = try renderFieldAccess(c, base, item);
+    }
+    return try c.addNode(.{
+        .tag = .address_of,
+        .main_token = ampersand,
+        .data = .{ .node = base },
+    });
 }
 
 fn renderContainer(c: *Context, node: Node) !NodeIndex {
     const payload = @as(*Payload.Container, @alignCast(@fieldParentPtr("base", node.ptr_otherwise))).data;
-    if (payload.layout == .@"bitpack")
-        _ = try c.addToken(.keyword_bitpack, "bitpack")
-    else if (payload.layout == .@"extern")
+    if (node.tag() != .@"opaque")
         _ = try c.addToken(.keyword_extern, "extern");
     const kind_tok = if (node.tag() == .@"struct")
         try c.addToken(.keyword_struct, "struct")
@@ -2637,6 +2802,7 @@ fn renderNodeGrouped(c: *Context, node: Node) !NodeIndex {
         .container_init_dot,
         .block,
         .address_of,
+        .empty_dot_init,
         => return c.addNode(.{
             .tag = .grouped_expression,
             .main_token = try c.addToken(.l_paren, "("),
@@ -2685,6 +2851,8 @@ fn renderNodeGrouped(c: *Context, node: Node) !NodeIndex {
         .assign,
         .static_assert,
         .@"unreachable",
+        .bitfield,
+        .accessor,
         => {
             // these should never appear in places where grouping might be needed.
             unreachable;

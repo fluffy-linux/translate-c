@@ -48,6 +48,13 @@ struct _point {
 typedef struct _point point;
 void point_set_pos(point *p, int x, int y);
 
+struct WithUnnamed {
+    struct {
+        int foo;
+    };
+};
+void WithUnnamed_foo(struct WithUnnamed *p);
+
 // translate
 // args = -fdefault-init
 //
@@ -125,3 +132,14 @@ void point_set_pos(point *p, int x, int y);
 // };
 // pub const point = struct__point;
 // pub extern fn point_set_pos(p: [*c]point, x: c_int, y: c_int) void;
+// const struct_unnamed_1 = extern struct {
+//     foo: c_int = 0,
+// };
+// pub const struct_WithUnnamed = extern struct {
+//     __unnamed_0: struct_unnamed_1 = __helpers.zeroes(struct_unnamed_1),
+//     pub inline fn foo(_self: anytype) @TypeOf(&_self.__unnamed_0.foo) {
+//         return &_self.__unnamed_0.foo;
+//     }
+//     pub const WithUnnamed_foo = __root.WithUnnamed_foo;
+// };
+// pub extern fn WithUnnamed_foo(p: [*c]struct_WithUnnamed) void;
