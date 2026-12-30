@@ -66,7 +66,7 @@ pub_static: ?bool = null,
 func_bodies: ?bool = null,
 /// Should literals that were expanded from macros be translated as uses of those macros.
 keep_macro_literals: ?bool = null,
-/// Should struct fields be default initalized.
+/// Should struct fields be default initialized.
 default_init: ?bool = null,
 /// Control when to treat a trailing array as a flexible array member (default: 2).
 /// 0: any trailing array, 1: size [0]/[1]/[], 2: size [0]/[] (default), 3: [] only.
@@ -78,6 +78,10 @@ accessors: ?bool = null,
 /// Extra arguments passed to Aro
 extra_args: []const []const u8 = &.{},
 ```
+
+`char_signedness` defaults to `unsigned` for better user experience when translating headers where
+`char` is primarily used in relation to strings. When translating C programs it should be set to `null`
+to use the system's default signedness since changing the sign can affect program logic.
 
 ### CLI
 
